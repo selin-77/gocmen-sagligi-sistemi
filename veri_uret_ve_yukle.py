@@ -1,8 +1,6 @@
-
 import os
 import random
 import psycopg2
-
 
 # ==========================================
 # 1. VERITABANI BAGLANTISI
@@ -23,44 +21,38 @@ DB_CONFIG = {
     "port": "5432"
 }
 
-
 # ==========================================
 # 2. SINIR KAPILARININ KOORDINATLARI
 # ==========================================
 
-# Koordinat sirasi: enlem, boylam
-sinir_kapilari = {
+# Koordinat sirasi: (enlem, boylam)
+SINIR_KAPILARI = {
     "Öncüpınar (Kilis)": (36.82, 37.11),
     "Cilvegözü (Hatay)": (36.00, 36.52),
     "Akçakale (Şanlıurfa)": (36.71, 38.95),
     "Yayladağı (Hatay)": (35.99, 36.08)
 }
 
+# Turkiye icin kabaca gecerli koordinat araligi (hatali/kaymis noktalari yakalamak icin)
+LAT_MIN, LAT_MAX = 35.8, 42.2
+LON_MIN, LON_MAX = 25.6, 44.9
 
-# ==========================================
-# 3. MEVCUT KONUM VERILERINI DUZELTME
-# ==========================================
 
 def main():
-
     connection = None
     cursor = None
 
     try:
-
         print("Veritabanina baglaniliyor...")
-
         connection = psycopg2.connect(**DB_CONFIG)
         cursor = connection.cursor()
 
         print("Mevcut konum kayitlari okunuyor...")
-
         cursor.execute("""
             SELECT location_id, border_name
             FROM locations
             WHERE border_name IS NOT NULL;
         """)
-
         rows = cursor.fetchall()
 
         if not rows:
@@ -74,23 +66,25 @@ def main():
         bolge_sayilari = {}
 
         # ==========================================
-        # 4. KOORDINATLARI SINIR KAPISINA GORE AYARLA
+        # 3. KOORDINATLARI SINIR KAPISINA GORE AYARLA
         # ==========================================
-
         for location_id, border_name in rows:
+            border_key = border_name.strip() if border_name else ""
 
-            if border_name not in sinir_kapilari:
+            if border_key not in SINIR_KAPILARI:
                 bilinmeyen += 1
                 continue
 
-            # Secilen sinir kapisinin merkez koordinatlari
-            base_lat, base_lon = sinir_kapilari[border_name]
+            base_lat, base_lon = SINIR_KAPILARI[border_key]
 
-            # Merkezin cevresinde kucuk rastgele farklilik
-            latitude = base_lat + random.uniform(-0.01, 0.01)
-            longitude = base_lon + random.uniform(-0.01, 0.01)
+            # Merkezin cevresinde dogal dagilim (dikdortgen blok yerine kucuk sapma)
+            latitude = round(base_lat + random.gauss(0, 0.008), 6)
+            longitude = round(base_lon + random.gauss(0, 0.008), 6)
 
-            # PostGIS nokta geometrisini guncelle
+            # Sinir disi koordinat olusmasini engelle
+            latitude = max(LAT_MIN, min(LAT_MAX, latitude))
+            longitude = max(LON_MIN, min(LON_MAX, longitude))
+
             cursor.execute("""
                 UPDATE locations
                 SET geom = ST_SetSRID(
@@ -105,42 +99,30 @@ def main():
             ))
 
             duzeltilen += 1
-
-            bolge_sayilari[border_name] = (
-                bolge_sayilari.get(border_name, 0) + 1
-            )
+            bolge_sayilari[border_key] = bolge_sayilari.get(border_key, 0) + 1
 
         # ==========================================
-        # 5. DEGISIKLIKLERI KAYDET
+        # 4. DEGISIKLIKLERI KAYDET
         # ==========================================
-
         connection.commit()
 
         print("\nKOORDINAT DUZELTME ISLEMI TAMAMLANDI")
         print("------------------------------------")
-
         for bolge, sayi in bolge_sayilari.items():
             print(f"{bolge}: {sayi} konum")
-
         print("------------------------------------")
         print(f"Duzeltilen kayit: {duzeltilen}")
         print(f"Taninmayan sinir kapisi: {bilinmeyen}")
-        print("Eski hasta ve saglik kayitlari korunmustur.")
-        print("Yeni hasta kaydi olusturulmamistir.")
 
     except Exception as error:
-
         if connection:
             connection.rollback()
-
         print("\nHATA OLUSTU:")
         print(error)
 
     finally:
-
         if cursor:
             cursor.close()
-
         if connection:
             connection.close()
 

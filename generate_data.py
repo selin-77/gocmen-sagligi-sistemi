@@ -1,4 +1,3 @@
-
 import os
 import random
 from datetime import date, timedelta, datetime
@@ -50,21 +49,13 @@ VACCINATIONS = [
     "Tamamlandı", "Eksik", "Başlanmadı"
 ]
 
-# Temsili sınır bölgeleri: boylam, enlem
-BORDER_POINTS = [
-    (26.56, 41.68),  # Edirne çevresi
-    (36.16, 36.20),  # Hatay çevresi
-    (37.12, 36.72),  # Kilis çevresi
-    (42.45, 37.50),  # Şırnak çevresi
-    (43.05, 39.70)   # Ağrı çevresi
-]
-
-BORDER_NAMES = [
-    "Edirne",
-    "Hatay",
-    "Kilis",
-    "Şırnak",
-    "Ağrı"
+# Temsili sınır bölgeleri: (boylam, enlem, ad)
+BORDER_ZONES = [
+    (26.56, 41.68, "Edirne"),
+    (36.16, 36.20, "Hatay"),
+    (37.12, 36.72, "Kilis"),
+    (42.45, 37.50, "Şırnak"),
+    (43.05, 39.70, "Ağrı")
 ]
 
 
@@ -101,12 +92,11 @@ def generate_health_record(patient_id):
 
 
 def generate_location(patient_id):
-    index = random.randrange(len(BORDER_POINTS))
-    longitude, latitude = BORDER_POINTS[index]
+    base_lon, base_lat, border_name = random.choice(BORDER_ZONES)
 
-    # Noktanın çevresinde küçük rastgele konum farklılıkları
-    longitude += random.uniform(-0.15, 0.15)
-    latitude += random.uniform(-0.15, 0.15)
+    # Dikdortgen kutu yerine merkez etrafinda dogal dagilim
+    longitude = round(base_lon + random.gauss(0, 0.04), 6)
+    latitude = round(base_lat + random.gauss(0, 0.04), 6)
 
     entry_time = datetime.now() - timedelta(
         days=random.randint(1, 1000)
@@ -114,7 +104,7 @@ def generate_location(patient_id):
 
     return (
         patient_id,
-        BORDER_NAMES[index],
+        border_name,
         entry_time,
         longitude,
         latitude
@@ -126,7 +116,6 @@ def generate_location(patient_id):
 # --------------------------------------------------
 
 def main():
-
     if not DB_PASSWORD:
         print("HATA: DB_PASSWORD ortam değişkeni tanımlanmamış.")
         return
@@ -135,11 +124,9 @@ def main():
 
     try:
         print("Veritabanına bağlanılıyor...")
-
         connection = psycopg2.connect(**DB_CONFIG)
         cursor = connection.cursor()
 
-        # Yanlışlıkla ikinci kez veri eklenmesini önle
         cursor.execute("""
             SELECT
                 (SELECT COUNT(*) FROM patients),
@@ -155,11 +142,7 @@ def main():
             return
 
         print("20.000 hasta verisi hazırlanıyor...")
-
-        patients = [
-            generate_patient(i)
-            for i in range(1, TOTAL_PATIENTS + 1)
-        ]
+        patients = [generate_patient(i) for i in range(1, TOTAL_PATIENTS + 1)]
 
         execute_values(
             cursor,
@@ -175,21 +158,11 @@ def main():
             fetch=True
         )
 
-        # Eklenen hastaların ID değerlerini al
-        patient_ids = [
-            row[0]
-            for row in cursor.fetchall()
-        ]
-
+        patient_ids = [row[0] for row in cursor.fetchall()]
         print(f"{len(patient_ids)} hasta eklendi.")
 
-        # Sağlık kayıtları
         print("Sağlık kayıtları oluşturuluyor...")
-
-        health_records = [
-            generate_health_record(patient_id)
-            for patient_id in patient_ids
-        ]
+        health_records = [generate_health_record(patient_id) for patient_id in patient_ids]
 
         execute_values(
             cursor,
@@ -205,13 +178,8 @@ def main():
 
         print(f"{len(health_records)} sağlık kaydı eklendi.")
 
-        # Konum kayıtları
         print("Konum kayıtları oluşturuluyor...")
-
-        locations = [
-            generate_location(patient_id)
-            for patient_id in patient_ids
-        ]
+        locations = [generate_location(patient_id) for patient_id in patient_ids]
 
         execute_values(
             cursor,
@@ -221,20 +189,8 @@ def main():
             VALUES %s
             """,
             [
-                (
-                    patient_id,
-                    border_name,
-                    entry_time,
-                    longitude,
-                    latitude
-                )
-                for (
-                    patient_id,
-                    border_name,
-                    entry_time,
-                    longitude,
-                    latitude
-                ) in locations
+                (patient_id, border_name, entry_time, longitude, latitude)
+                for (patient_id, border_name, entry_time, longitude, latitude) in locations
             ],
             template="""
                 (%s, %s, %s,
@@ -245,21 +201,11 @@ def main():
 
         print(f"{len(locations)} konum kaydı eklendi.")
 
-        # Doktorlara hasta atama
         print("Doktor-hasta yetkileri oluşturuluyor...")
-
-        doctor_assignments = []
-
-        for index, patient_id in enumerate(patient_ids):
-            doctor_username = (
-                DOCTORS[0]
-                if index < len(patient_ids) // 2
-                else DOCTORS[1]
-            )
-
-            doctor_assignments.append(
-                (doctor_username, patient_id)
-            )
+        doctor_assignments = [
+            (DOCTORS[0] if index < len(patient_ids) // 2 else DOCTORS[1], patient_id)
+            for index, patient_id in enumerate(patient_ids)
+        ]
 
         execute_values(
             cursor,
@@ -286,7 +232,6 @@ def main():
     except Exception as error:
         if connection:
             connection.rollback()
-
         print("\nHATA OLUŞTU:")
         print(error)
 

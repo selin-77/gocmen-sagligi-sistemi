@@ -1,4 +1,3 @@
-
 import os
 import psycopg2
 import folium
@@ -24,22 +23,22 @@ DB_CONFIG = {
     "port": "5432"
 }
 
+LAT_MIN, LAT_MAX = 35.8, 42.2
+LON_MIN, LON_MAX = 25.6, 44.9
+
 
 # --------------------------------------------------
 # 2. ANA FONKSIYON
 # --------------------------------------------------
 
 def main():
-
     connection = None
 
     try:
         print("Veritabanina baglaniliyor...")
-
         connection = psycopg2.connect(**DB_CONFIG)
         cursor = connection.cursor()
 
-        # Konum verilerini PostGIS'ten al
         cursor.execute("""
             SELECT
                 border_name,
@@ -57,19 +56,20 @@ def main():
 
         print(f"Toplam {len(rows)} konum okundu.")
 
-        # Verileri bölgelere göre ayır
         bolgeler = {}
+        hatali_koordinat = 0
 
         for border_name, latitude, longitude in rows:
             if latitude is None or longitude is None:
+                hatali_koordinat += 1
                 continue
 
-            if border_name not in bolgeler:
-                bolgeler[border_name] = []
+            if not (LAT_MIN <= latitude <= LAT_MAX and LON_MIN <= longitude <= LON_MAX):
+                hatali_koordinat += 1
+                continue
 
-            bolgeler[border_name].append(
-                [latitude, longitude]
-            )
+            bolge_adi = border_name.strip() if border_name else "Bilinmeyen"
+            bolgeler.setdefault(bolge_adi, []).append([latitude, longitude])
 
         tum_koordinatlar = [
             koordinat
@@ -87,35 +87,31 @@ def main():
 
         print("Harita hazirlaniyor...")
 
-        ortalama_enlem = sum(
-            nokta[0] for nokta in tum_koordinatlar
-        ) / len(tum_koordinatlar)
-
-        ortalama_boylam = sum(
-            nokta[1] for nokta in tum_koordinatlar
-        ) / len(tum_koordinatlar)
+        ortalama_enlem = sum(n[0] for n in tum_koordinatlar) / len(tum_koordinatlar)
+        ortalama_boylam = sum(n[1] for n in tum_koordinatlar) / len(tum_koordinatlar)
 
         harita = folium.Map(
             location=[ortalama_enlem, ortalama_boylam],
-            zoom_start=5,
-            tiles="OpenStreetMap"
+            zoom_start=6,
+            tiles="OpenStreetMap",
+            prefer_canvas=True
         )
 
         # --------------------------------------------------
-        # 4. ISI HARITASI
+        # 4. GENEL ISI HARITASI
         # --------------------------------------------------
 
         print("Isi haritasi olusturuluyor...")
 
-        heatmap = folium.FeatureGroup(
-            name="Genel Gocmen Yogunlugu"
-        )
+        heatmap = folium.FeatureGroup(name="Genel Gocmen Yogunlugu")
 
+        # Dikdortgen blok olusumunu azaltmak icin daha dar radius ve blur
         HeatMap(
             tum_koordinatlar,
-            radius=20,
-            blur=25,
-            min_opacity=0.25
+            radius=10,
+            blur=12,
+            min_opacity=0.35,
+            max_zoom=10
         ).add_to(heatmap)
 
         heatmap.add_to(harita)
@@ -125,7 +121,6 @@ def main():
         # --------------------------------------------------
 
         for bolge, koordinatlar in bolgeler.items():
-
             bolge_katmani = folium.FeatureGroup(
                 name=f"{bolge} Yogunlugu",
                 show=False
@@ -133,9 +128,10 @@ def main():
 
             HeatMap(
                 koordinatlar,
-                radius=18,
-                blur=20,
-                min_opacity=0.3
+                radius=10,
+                blur=12,
+                min_opacity=0.35,
+                max_zoom=10
             ).add_to(bolge_katmani)
 
             bolge_katmani.add_to(harita)
@@ -152,9 +148,7 @@ def main():
         marker_cluster = MarkerCluster()
 
         for bolge, koordinatlar in bolgeler.items():
-
             for latitude, longitude in koordinatlar:
-
                 folium.CircleMarker(
                     location=[latitude, longitude],
                     radius=2,
@@ -167,46 +161,22 @@ def main():
         marker_cluster.add_to(marker_katmani)
         marker_katmani.add_to(harita)
 
-        # --------------------------------------------------
-        # 7. BUTUN BOLGELERI EKRANA SIGDIR
-        # --------------------------------------------------
-
-        enlemler = [
-            nokta[0] for nokta in tum_koordinatlar
-        ]
-
-        boylamlar = [
-            nokta[1] for nokta in tum_koordinatlar
-        ]
-
-        harita.fit_bounds([
-            [min(enlemler), min(boylamlar)],
-            [max(enlemler), max(boylamlar)]
-        ])
-
-        # Katman kontrolü
-        folium.LayerControl(
-            collapsed=False
-        ).add_to(harita)
+        folium.LayerControl(collapsed=False).add_to(harita)
 
         # --------------------------------------------------
-        # 8. HARITAYI KAYDET
+        # 7. HARITAYI KAYDET
         # --------------------------------------------------
 
         dosya_adi = "gocmen_isi_haritasi.html"
-
         harita.save(dosya_adi)
 
         print("\nHARITA BASARIYLA OLUSTURULDU!")
         print("--------------------------------")
-
         for bolge, koordinatlar in bolgeler.items():
-            print(
-                f"{bolge}: {len(koordinatlar)} konum"
-            )
-
+            print(f"{bolge}: {len(koordinatlar)} konum")
         print("--------------------------------")
-        print(f"Toplam konum: {len(tum_koordinatlar)}")
+        print(f"Gecerli toplam konum: {len(tum_koordinatlar)}")
+        print(f"Atlanan hatali/sinir disi konum: {hatali_koordinat}")
         print(f"Dosya: {dosya_adi}")
 
         cursor.close()
